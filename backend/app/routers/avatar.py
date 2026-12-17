@@ -15,6 +15,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 
 from app.supabase_client import supabase
+from app.auth import verify_supabase_user
 from app.storage import upload_file, delete_file, get_signed_url
 
 router = APIRouter(prefix="/api/avatar", tags=["Avatar"])
@@ -37,16 +38,7 @@ def detect_image_type(file_bytes: bytes) -> tuple[str, str]:
 async def get_current_user_id(
     authorization: Optional[str] = Header(None),
 ) -> UUID:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated.")
-    token = authorization.removeprefix("Bearer ").strip()
-    try:
-        user_response = supabase.auth.get_user(token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
-    user = getattr(user_response, "user", None)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+    user = await verify_supabase_user(authorization)
     return UUID(user.id)
 
 

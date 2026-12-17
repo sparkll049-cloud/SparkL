@@ -18,6 +18,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from app.supabase_client import supabase
+from app.auth import verify_supabase_user
 from app.storage import download_bytes, get_signed_url, upload_bytes
 
 router = APIRouter(prefix="/api/questions", tags=["Viewer"])
@@ -49,35 +50,24 @@ def _get_render_lock(key: str) -> asyncio.Lock:
 async def get_current_user(
     authorization: Optional[str] = Header(None),
 ) -> dict:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated.")
-    token = authorization.removeprefix("Bearer ").strip()
-    try:
-        user_response = supabase.auth.get_user(token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
-    user = getattr(user_response, "user", None)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
-
-    # Single profile fetch — covers both is_admin check and role check
-    profile = (
-        supabase.table("profiles")
-        .select("is_admin, admin_role")
-        .eq("id", user.id)
-        .maybe_single()
-        .execute()
-    )
-    is_admin = False
-    if profile and profile.data:
-        is_admin = bool(
-            profile.data.get("is_admin") or profile.data.get("admin_role")
+    user = await verify_supabase_user(authorization)
+    profile = await run_in_threadpool(
+        lambda: (
+            supabase.table("profiles")
+            .select("is_admin, admin_role")
+            .eq("id", user.id)
+            .maybe_single()
+            .execute()
         )
-
+    )
+    is_admin = bool(
+        profile and profile.data and
+        (profile.data.get("is_admin") or profile.data.get("admin_role"))
+    )
     return {
-        "id":       UUID(user.id),
+        "id": UUID(user.id),
         "is_admin": is_admin,
-        "email":    user.email or str(user.id),
+        "email": user.email or str(user.id),
     }
 
 

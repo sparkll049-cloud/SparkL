@@ -1,10 +1,9 @@
 // app/dashboard/page.tsx  — SparkL Dashboard (v2)
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   BookOpen, Upload, FileText, GraduationCap,
   ArrowRight, Plus, Flame, Users, AlertCircle,
@@ -13,6 +12,11 @@ import {
   ChevronRight, RefreshCw,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import {
+  fetchDashboardAvatar,
+  fetchDashboardSubscription,
+  fetchDashboardSummary,
+} from "@/lib/dashboard-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -37,11 +41,6 @@ interface RecentQuestion {
   created_at: string;
   course:     { name: string } | null;
   views?:     number;
-}
-interface DashboardData {
-  profile:          Profile;
-  recent_questions: RecentQuestion[];
-  stats:            { questions_in_courses: number; my_uploads: number };
 }
 interface SubStatus {
   is_paid:          boolean;
@@ -191,29 +190,23 @@ function useCountUp(target: number, duration = 1000) {
 // API
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function fetchDashboard(
-  supabase: ReturnType<typeof createClient>,
-  router:   ReturnType<typeof useRouter>,
-): Promise<DashboardData> {
-  const { data: { session } } = await supabase.auth.getSession();
-  if (!session) { router.push("/auth/login"); throw new Error("No session"); }
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_API_URL}/api/dashboard/summary`,
-    { headers: { Authorization: `Bearer ${session.access_token}` } },
-  );
-  if (!res.ok) throw new Error("Failed to load dashboard.");
-  return res.json();
-}
-
 async function pingStreak(supabase: ReturnType<typeof createClient>) {
   try {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
-    await fetch(
+
+    // A student's streak can change at most once per calendar day. Avoid
+    // repeating the same write/read work every time the dashboard is opened.
+    const day = new Date().toISOString().slice(0, 10);
+    const cacheKey = `sp_streak_ping:${session.user.id}:${day}`;
+    if (localStorage.getItem(cacheKey)) return;
+
+    const response = await fetch(
       `${process.env.NEXT_PUBLIC_API_URL}/api/dashboard/streak/update`,
       { method: "POST", headers: { Authorization: `Bearer ${session.access_token}` } },
     );
-  } catch { /* fire-and-forget */ }
+    if (response.ok) localStorage.setItem(cacheKey, "1");
+  } catch { /* Retry on the next dashboard visit if the request failed. */ }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1249,54 +1242,31 @@ function ErrorState({ message, onRetry }: { message: string; onRetry: () => void
 
 export default function DashboardHomePage() {
   const supabase = createClient();
-  const router   = useRouter();
 
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
-  const [sub, setSub]             = useState<SubStatus | null>(null);
 
   // ── Data fetch ──────────────────────────────────────────────────────────────
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["dashboard-summary"],
-    queryFn:  () => fetchDashboard(supabase, router),
+    queryFn:  () => fetchDashboardSummary(supabase),
     staleTime: 60_000,
   });
 
   // ── Side effects ────────────────────────────────────────────────────────────
   useEffect(() => { pingStreak(supabase); }, [supabase]);
 
-  const loadExtras = useCallback(async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return;
+  const avatarQuery = useQuery({
+    queryKey: ["dashboard-avatar"],
+    queryFn: () => fetchDashboardAvatar(supabase),
+    staleTime: 5 * 60_000,
+  });
+  const subscriptionQuery = useQuery({
+    queryKey: ["dashboard-subscription"],
+    queryFn: () => fetchDashboardSubscription(supabase),
+    staleTime: 60_000,
+  });
 
-    const base    = process.env.NEXT_PUBLIC_API_URL;
-    const headers = { Authorization: `Bearer ${session.access_token}` };
-
-    // Avatar
-    try {
-      const r = await fetch(`${base}/api/avatar/me`, { headers });
-      if (r.ok) {
-        const j = await r.json();
-        if (j.avatar_url) setAvatarUrl(j.avatar_url);
-      }
-    } catch {}
-
-    // Subscription
-    try {
-      const r = await fetch(`${base}/api/payments/subscription/status`, { headers });
-      if (r.ok) {
-        const j = await r.json();
-        setSub({
-          is_paid:         j.is_paid === true,
-          is_trial:        j.is_trial === true,
-          effective_plan:  j.effective_plan ?? j.plan ?? "free",
-          expires_at:      j.expires_at ?? null,
-          trial_days_left: j.trial_days_left,
-        });
-      }
-    } catch {}
-  }, [supabase]);
-
-  useEffect(() => { loadExtras(); }, [loadExtras]);
+  const avatarUrl = avatarQuery.data ?? null;
+  const sub = subscriptionQuery.data ?? null;
 
   // ── Derived values ──────────────────────────────────────────────────────────
   const tier      = getTier(sub);

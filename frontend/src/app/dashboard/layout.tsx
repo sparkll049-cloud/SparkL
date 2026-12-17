@@ -11,8 +11,14 @@ import {
   Home, Bell, Moon, Sun, ChevronRight, Search,
   FileText, ArrowRight, Send, Users2,
 } from "lucide-react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { createClient } from "@/utils/supabase/client";
+import InactivitySessionManager from "@/components/session/InactivitySessionManager";
+import {
+  fetchDashboardAvatar,
+  fetchDashboardSubscription,
+  fetchDashboardSummary,
+} from "@/lib/dashboard-queries";
 
 // ── QueryClient ────────────────────────────────────────────────────────────────
 
@@ -42,10 +48,6 @@ interface SidebarUser {
 }
 
 // ── Constants ──────────────────────────────────────────────────────────────────
-
-const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000;
-const WARNING_BEFORE_MS     = 60 * 1000;
-const ACTIVITY_EVENTS = ["mousemove","mousedown","keydown","touchstart","scroll","click"] as const;
 
 const COURSE_PALETTE = ["#6366F1","#0EA5E9","#8B5CF6","#10B981","#F59E0B","#EF4444"];
 
@@ -77,161 +79,6 @@ function splitCourseName(name: string): { code: string | null; title: string } {
   const m = name.match(/^\s*([A-Za-z]{2,5})\s?-?\s?(\d{2,4}[A-Za-z]?)\s*[-:–—]?\s*(.*)$/);
   if (!m) return { code: null, title: name };
   return { code: `${m[1].toUpperCase()} ${m[2]}`, title: m[3].trim() || name };
-}
-
-// ── Inactivity hook ────────────────────────────────────────────────────────────
-
-function useInactivityLogout(onLogout: () => Promise<void>) {
-  const [showWarning, setShowWarning] = useState(false);
-  const [countdown, setCountdown]    = useState(60);
-  const logoutTimer  = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const warningTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const countdownRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const isMounted    = useRef(true);
-
-  const clearAll = useCallback(() => {
-    if (logoutTimer.current)  clearTimeout(logoutTimer.current);
-    if (warningTimer.current) clearTimeout(warningTimer.current);
-    if (countdownRef.current) clearInterval(countdownRef.current);
-  }, []);
-
-  const doLogout = useCallback(async () => {
-    clearAll();
-    sessionStorage.removeItem("sp_last_active");
-    await onLogout();
-  }, [clearAll, onLogout]);
-
-  const startCountdown = useCallback(() => {
-    if (!isMounted.current) return;
-    setShowWarning(true);
-    setCountdown(60);
-    if (countdownRef.current) clearInterval(countdownRef.current);
-    countdownRef.current = setInterval(() => {
-      setCountdown(prev => {
-        if (prev <= 1) { if (countdownRef.current) clearInterval(countdownRef.current); doLogout(); return 0; }
-        return prev - 1;
-      });
-    }, 1000);
-  }, [doLogout]);
-
-  const resetTimer = useCallback(() => {
-    if (!isMounted.current) return;
-    clearAll();
-    setShowWarning(false);
-    sessionStorage.setItem("sp_last_active", String(Date.now()));
-    warningTimer.current = setTimeout(startCountdown, INACTIVITY_TIMEOUT_MS - WARNING_BEFORE_MS);
-    logoutTimer.current  = setTimeout(doLogout, INACTIVITY_TIMEOUT_MS);
-  }, [clearAll, startCountdown, doLogout]);
-
-  useEffect(() => {
-    const last = sessionStorage.getItem("sp_last_active");
-    if (last && Date.now() - Number(last) >= INACTIVITY_TIMEOUT_MS) { doLogout(); return; }
-    resetTimer();
-    const h = () => resetTimer();
-    ACTIVITY_EVENTS.forEach(ev => document.addEventListener(ev, h, { passive: true }));
-    const vis = () => {
-      if (document.visibilityState === "visible") {
-        const l = sessionStorage.getItem("sp_last_active");
-        if (l && Date.now() - Number(l) >= INACTIVITY_TIMEOUT_MS) doLogout(); else resetTimer();
-      }
-    };
-    document.addEventListener("visibilitychange", vis);
-    return () => {
-      isMounted.current = false;
-      clearAll();
-      ACTIVITY_EVENTS.forEach(ev => document.removeEventListener(ev, h));
-      document.removeEventListener("visibilitychange", vis);
-    };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  return { showWarning, countdown, stayLoggedIn: resetTimer };
-}
-
-// ── Session guard ──────────────────────────────────────────────────────────────
-
-function useSessionGuard(supabase: ReturnType<typeof createClient>, onKick: () => void) {
-  useEffect(() => {
-    if (!localStorage.getItem("sp_device_id"))
-      localStorage.setItem("sp_device_id", crypto.randomUUID());
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(ev => {
-      if (ev === "SIGNED_OUT") onKick();
-    });
-    return () => subscription.unsubscribe();
-  }, [supabase, onKick]);
-}
-
-// ── Patched fetch ──────────────────────────────────────────────────────────────
-
-function usePatchedFetch() {
-  useEffect(() => {
-    const deviceId = localStorage.getItem("sp_device_id") ?? "";
-    const orig = window.fetch.bind(window);
-    window.fetch = function(input: RequestInfo | URL, init: RequestInit = {}) {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.href : (input as Request).url;
-      if (url.includes(process.env.NEXT_PUBLIC_API_URL ?? "__API__"))
-        init = { ...init, headers: { ...(init.headers ?? {}), "X-Device-Id": deviceId } };
-      return orig(input, init);
-    };
-    return () => { window.fetch = orig; };
-  }, []);
-}
-
-// ── Inactivity modal ───────────────────────────────────────────────────────────
-
-function InactivityWarning({ countdown, onStay, onLogout }: { countdown: number; onStay: () => void; onLogout: () => void }) {
-  const pct = (countdown / 60) * 100;
-  const urgent = countdown <= 10;
-  return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
-      <div className="w-full max-w-sm rounded-3xl border p-7 shadow-2xl text-center"
-        style={{ background: "var(--sp-bg-card)", borderColor: "var(--sp-border)" }}>
-        <div className="mb-4 flex justify-center">
-          <div className="relative flex h-16 w-16 items-center justify-center">
-            <svg className="-rotate-90 absolute inset-0" viewBox="0 0 64 64">
-              <circle cx="32" cy="32" r="28" fill="none" stroke="var(--sp-ring-track)" strokeWidth="4"/>
-              <circle cx="32" cy="32" r="28" fill="none" stroke={urgent ? "#EF4444" : "#F59E0B"} strokeWidth="4"
-                strokeDasharray={`${(pct / 100) * 175.9} 175.9`} strokeLinecap="round"
-                style={{ transition: "stroke-dasharray 1s linear" }}/>
-            </svg>
-            <LogOut className="h-5 w-5" style={{ color: urgent ? "#EF4444" : "#F59E0B" }}/>
-          </div>
-        </div>
-        <h2 className="text-base font-extrabold mb-1" style={{ color: "var(--sp-text)" }}>Still there?</h2>
-        <p className="text-xs mb-1" style={{ color: "var(--sp-text-3)" }}>You&apos;ve been inactive for a while.</p>
-        <p className="text-sm font-bold mb-5" style={{ color: urgent ? "#EF4444" : "var(--sp-text-2)" }}>
-          Logging you out in <span className="tabular-nums">{countdown}s</span>
-        </p>
-        <button onClick={onStay} className="w-full rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white hover:bg-indigo-500 transition mb-2">
-          Stay logged in
-        </button>
-        <button onClick={onLogout} className="w-full rounded-2xl py-3 text-xs font-semibold transition hover:bg-red-500/10"
-          style={{ color: "var(--sp-text-3)" }}>
-          Log out now
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ── Conflict banner ────────────────────────────────────────────────────────────
-
-function ConflictBanner() {
-  return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
-      <div className="w-full max-w-sm rounded-3xl border p-7 shadow-2xl text-center"
-        style={{ background: "var(--sp-bg-card)", borderColor: "var(--sp-border)" }}>
-        <div className="mb-4 flex justify-center">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-red-500/10">
-            <LogOut className="h-6 w-6 text-red-500"/>
-          </div>
-        </div>
-        <h2 className="text-base font-extrabold mb-1" style={{ color: "var(--sp-text)" }}>Signed in elsewhere</h2>
-        <p className="text-xs leading-relaxed" style={{ color: "var(--sp-text-3)" }}>
-          Your account was signed in on another device. You are being redirected to login.
-        </p>
-      </div>
-    </div>
-  );
 }
 
 // ── Search dropdown ────────────────────────────────────────────────────────────
@@ -755,12 +602,9 @@ function MobileDrawer({
 function DashboardShell({ children }: { children: React.ReactNode }) {
   const supabase  = createClient();
   const router    = useRouter();
-  const [kicked, setKicked]           = useState(false);
   const [drawerOpen, setDrawerOpen]   = useState(false);
   const [darkMode, setDarkMode]       = useState(false);
   const [sidebarUser, setSidebarUser] = useState<SidebarUser | null>(null);
-
-  usePatchedFetch();
 
   useEffect(() => {
     const saved = localStorage.getItem("sp_dark");
@@ -776,94 +620,87 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    router.push("/auth/login?reason=timeout");
-  }, [supabase, router]);
-
   const manualLogout = useCallback(async () => {
     setDrawerOpen(false);
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     router.push("/auth/login");
   }, [supabase, router]);
 
-  const { showWarning, countdown, stayLoggedIn } = useInactivityLogout(signOut);
-  useSessionGuard(supabase, () => {
-    setKicked(true);
-    setTimeout(() => router.push("/auth/login?reason=conflict"), 2000);
-  });
 
   const getToken = useCallback(async (): Promise<string | null> => {
     const { data: { session } } = await supabase.auth.getSession();
     return session?.access_token ?? null;
   }, [supabase]);
 
+  // These keys are shared with the dashboard page, so React Query deduplicates
+  // the requests and both components consume the same cached responses.
+  const summaryQuery = useQuery({
+    queryKey: ["dashboard-summary"],
+    queryFn: () => fetchDashboardSummary(supabase),
+    staleTime: 60_000,
+    enabled: typeof window !== "undefined",
+  });
+  const avatarQuery = useQuery({
+    queryKey: ["dashboard-avatar"],
+    queryFn: () => fetchDashboardAvatar(supabase),
+    staleTime: 5 * 60_000,
+    enabled: typeof window !== "undefined",
+  });
+  const subscriptionQuery = useQuery({
+    queryKey: ["dashboard-subscription"],
+    queryFn: () => fetchDashboardSubscription(supabase),
+    staleTime: 60_000,
+    enabled: typeof window !== "undefined",
+  });
+
   useEffect(() => {
-    async function load() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-      const token = session.access_token;
-      const h    = { Authorization: `Bearer ${token}` };
-      const base = process.env.NEXT_PUBLIC_API_URL ?? "";
-
-      try {
-        const [profileRes, avatarRes, subRes] = await Promise.allSettled([
-          fetch(`${base}/api/dashboard/summary`,            { headers: h }),
-          fetch(`${base}/api/avatar/me`,                    { headers: h }),
-          fetch(`${base}/api/payments/subscription/status`, { headers: h }),
-        ]);
-
-        let fullName: string | null   = null;
-        let isAdmin                   = false;
-        let streak                    = 0;
-        let xp                        = 0;
-        let department: string | null = null;
-
-        if (profileRes.status === "fulfilled" && profileRes.value.ok) {
-          const j = await profileRes.value.json();
-          fullName   = j.profile?.full_name ?? null;
-          isAdmin    = j.profile?.is_admin === true;
-          streak     = j.profile?.streak ?? 0;
-          xp         = j.profile?.xp ?? 0;
-          department = j.profile?.department?.name ?? null;
-        }
-
-        let avatarUrl: string | null = null;
-        if (avatarRes.status === "fulfilled" && avatarRes.value.ok) {
-          const j = await avatarRes.value.json();
-          avatarUrl = j.avatar_url ?? null;
-        }
-
-        let tier: SidebarUser["tier"] = {
-          label: "Free", color: TIER_COLORS.free,
-          isPaid: false, isTrial: false, detail: "Upgrade for full access",
-        };
-        if (subRes.status === "fulfilled" && subRes.value.ok) {
-          const j = await subRes.value.json();
-          if (j.is_trial) {
-            const d = j.trial_days_left ?? 0;
-            tier = { label: "Free Trial", color: TIER_COLORS.trial, isPaid: false, isTrial: true, detail: `${d} day${d === 1 ? "" : "s"} left` };
-          } else if (j.is_paid) {
-            const plan = (j.effective_plan || "pro").toLowerCase();
-            tier = { label: plan.charAt(0).toUpperCase() + plan.slice(1), color: TIER_COLORS[plan] ?? TIER_COLORS.pro, isPaid: true, isTrial: false, detail: "Active" };
-          }
-        }
-
-        setSidebarUser({ fullName, avatarUrl, isAdmin, streak, xp, tier, department });
-      } catch {}
+    if (summaryQuery.error instanceof Error && summaryQuery.error.message === "SESSION_EXPIRED") {
+      void supabase.auth.signOut({ scope: "local" }).finally(() => {
+        router.replace("/auth/login?reason=timeout");
+      });
     }
-    load();
-  }, [supabase]);
+  }, [summaryQuery.error, router, supabase]);
+
+  useEffect(() => {
+    const profile = summaryQuery.data?.profile;
+    if (!profile) return;
+
+    const subscription = subscriptionQuery.data;
+    let tier: SidebarUser["tier"] = {
+      label: "Free", color: TIER_COLORS.free,
+      isPaid: false, isTrial: false, detail: "Upgrade for full access",
+    };
+    if (subscription?.is_trial) {
+      const days = subscription.trial_days_left ?? 0;
+      tier = {
+        label: "Free Trial", color: TIER_COLORS.trial,
+        isPaid: false, isTrial: true,
+        detail: `${days} day${days === 1 ? "" : "s"} left`,
+      };
+    } else if (subscription?.is_paid) {
+      const plan = (subscription.effective_plan || "pro").toLowerCase();
+      tier = {
+        label: plan.charAt(0).toUpperCase() + plan.slice(1),
+        color: TIER_COLORS[plan] ?? TIER_COLORS.pro,
+        isPaid: true, isTrial: false, detail: "Active",
+      };
+    }
+
+    setSidebarUser({
+      fullName: profile.full_name ?? null,
+      avatarUrl: avatarQuery.data ?? null,
+      isAdmin: profile.is_admin === true,
+      streak: profile.streak ?? 0,
+      xp: profile.xp ?? 0,
+      department: profile.department?.name ?? null,
+      tier,
+    });
+  }, [summaryQuery.data, avatarQuery.data, subscriptionQuery.data]);
 
   const firstName = (sidebarUser?.fullName ?? "You").split(" ")[0];
 
   return (
     <>
-      {kicked && <ConflictBanner />}
-      {showWarning && !kicked && (
-        <InactivityWarning countdown={countdown} onStay={stayLoggedIn} onLogout={signOut}/>
-      )}
-
       <MobileDrawer
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
@@ -903,7 +740,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const queryClient = getQueryClient();
   return (
     <QueryClientProvider client={queryClient}>
-      <DashboardShell>{children}</DashboardShell>
+      <InactivitySessionManager>
+        <DashboardShell>{children}</DashboardShell>
+      </InactivitySessionManager>
     </QueryClientProvider>
   );
 }

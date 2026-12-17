@@ -13,5 +13,10 @@ export const config = {
     "/profile/:path*",
     "/settings/:path*",
     "/onboarding/:path*",
+    "/study/:path*",
+    "/community/:path*",
+    "/questions/:path*",
+    "/admin/:path*",
+    "/auth/complete-profile/:path*",
   ],
 };
