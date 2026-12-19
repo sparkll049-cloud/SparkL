@@ -1183,7 +1183,7 @@ function RecentUploads({
         title="Recent uploads"
         action={
           questions.length > 0
-            ? { href: "/dashboard/courses", label: "See all" }
+            ? { href: "/dashboard/discover", label: "See all" }
             : undefined
         }
       />
