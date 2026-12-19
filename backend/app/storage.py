@@ -54,8 +54,8 @@ def download_bytes(key: str) -> bytes:
         raise HTTPException(status_code=404, detail="Stored file not found.") from exc
 
 
-def get_signed_url(key: str, expires_in: int = 300) -> str:
-    expires_in = max(1, min(int(expires_in), 600))
+def get_signed_url(key: str, expires_in: int = 3600) -> str:
+    expires_in = max(1, min(int(expires_in), 7 * 24 * 3600))
     try:
         return _client().generate_presigned_url(
             "get_object",
