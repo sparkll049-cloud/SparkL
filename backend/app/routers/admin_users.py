@@ -12,7 +12,7 @@ from fastapi import Depends, HTTPException, APIRouter
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from app.admin_auth import get_current_admin
+from app.admin_auth import require_admin_role
 from app.supabase_client import supabase
 from app.storage import get_signed_url, delete_file
 
@@ -69,7 +69,7 @@ def _flatten_user(user: dict) -> dict:
 # ── Routes ────────────────────────────────────────────────────────────────────
 
 @router.get("")
-async def list_users(admin_id: str = Depends(get_current_admin)):
+async def list_users(admin_id: str = Depends(require_admin_role("users"))):
     res = (
         supabase.table("profiles")
         .select(
@@ -100,7 +100,7 @@ async def list_users(admin_id: str = Depends(get_current_admin)):
 async def suspend_user(
     user_id: str,
     payload: SuspendUpdate,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("users")),
 ):
     res = (
         supabase.table("profiles")
@@ -125,7 +125,7 @@ async def suspend_user(
 async def set_admin_status(
     user_id: str,
     payload: AdminUpdate,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("users")),
 ):
     if user_id == admin_id and not payload.is_admin:
         raise HTTPException(
@@ -162,7 +162,7 @@ async def set_admin_status(
 @router.delete("/{user_id}")
 async def delete_user(
     user_id: str,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("users")),
 ):
     if user_id == admin_id:
         raise HTTPException(
