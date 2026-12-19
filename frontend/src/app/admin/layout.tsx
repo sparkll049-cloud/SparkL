@@ -299,22 +299,30 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         <SidebarContent />
       </aside>
 
-      {/* Mobile menu button */}
-      {!mobileOpen && (
-        <button
-          type="button"
-          onClick={() => setMobileOpen(true)}
-          aria-label="Open navigation"
-          aria-controls="admin-navigation"
-          aria-expanded={mobileOpen}
-          className="fixed bottom-6 left-4 z-50 flex h-11 w-11 items-center justify-center rounded-full bg-red-600 text-white shadow-lg transition hover:bg-red-500 lg:hidden"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
-      )}
-
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col lg:ml-64">
+        {/* Mobile top bar — nav toggle lives in the header, not a floating button */}
+        <header
+          className="sticky top-0 z-40 flex items-center justify-between border-b px-4 py-3 lg:hidden"
+          style={{ background: "var(--sp-bg-card)", borderColor: "var(--sp-border)" }}
+        >
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open navigation"
+            aria-controls="admin-navigation"
+            aria-expanded={mobileOpen}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border transition hover:bg-red-500/10"
+            style={{ borderColor: "var(--sp-border)" }}
+          >
+            <Menu className="h-4 w-4" style={{ color: "var(--sp-text)" }} />
+          </button>
+          <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: roleMeta.color }}>
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {roleMeta.label}
+          </div>
+        </header>
+
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}
         </main>
