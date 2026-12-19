@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from app.admin_auth import get_current_admin
+from app.admin_auth import require_admin_role
 from app.supabase_client import supabase
 
 router = APIRouter(prefix="/api/admin/lookup", tags=["admin-lookup"])
@@ -31,7 +31,7 @@ def validate_table(table: str):
 
 
 @router.get("/{table}")
-async def list_items(table: str, admin_id: str = Depends(get_current_admin)):
+async def list_items(table: str, admin_id: str = Depends(require_admin_role("site_data"))):
     validate_table(table)
     res = supabase.table(table).select("*").order("name").execute()
     return res.data
@@ -41,7 +41,7 @@ async def list_items(table: str, admin_id: str = Depends(get_current_admin)):
 async def create_item(
     table: str,
     item: LookupItem,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("site_data")),
 ):
     validate_table(table)
 
@@ -66,7 +66,7 @@ async def update_item(
     table: str,
     item_id: str,
     item: LookupItem,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("site_data")),
 ):
     validate_table(table)
 
@@ -90,7 +90,7 @@ async def update_item(
 async def delete_item(
     table: str,
     item_id: str,
-    admin_id: str = Depends(get_current_admin),
+    admin_id: str = Depends(require_admin_role("site_data")),
 ):
     validate_table(table)
 
