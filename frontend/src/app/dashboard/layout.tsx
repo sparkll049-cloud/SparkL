@@ -67,6 +67,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/dashboard",         icon: Home,     label: "Home",           accent: "#6366F1" },
       { href: "/dashboard/courses", icon: BookOpen, label: "Browse courses", accent: "#0EA5E9" },
+      { href: "/dashboard/discover",icon: FileText, label: "Discover",       accent: "#14B8A6" },
       { href: "/study",             icon: Sparkles, label: "SparkL Cram",    accent: "#8B5CF6", badge: "AI" },
       { href: "/community",         icon: Users2,   label: "Community",      accent: "#10B981" },
     ],
