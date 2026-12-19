@@ -24,6 +24,7 @@ from app.routers import (
     viewer,
     courses,
     uploads,
+    tus_uploads,
     questions,
     answers,
     community,
@@ -113,6 +114,7 @@ app.include_router(avatar.router)
 app.include_router(viewer.router)
 app.include_router(courses.router)
 app.include_router(uploads.router)
+app.include_router(tus_uploads.router)
 app.include_router(questions.router)
 app.include_router(answers.router)
 app.include_router(community.router)
