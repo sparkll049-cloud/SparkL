@@ -168,20 +168,27 @@ def extract_text(file_bytes: bytes, mime_type: str) -> tuple[str, float]:
             return native, score
         logger.info("Native quality low (%.2f), falling back to Gemini vision", score)
         vision = _gemini_vision(file_bytes, mime_type)
-        if vision and len(vision) >= 200:
-            return vision, _score_text(vision)
+        if vision:
+            vscore = _score_text(vision)
+            if len(vision) < 200:
+                logger.warning(
+                    "Vision extraction is thin (%d chars) — will rely on the "
+                    "revision fallback if full question extraction fails",
+                    len(vision),
+                )
+            return vision, vscore
         if native:
             return native, score
-        raise RuntimeError(
-            f"Gemini vision returned too little text ({len(vision)} chars) to be a real "
-            "transcription of the paper"
-        )
+        raise RuntimeError("Gemini vision returned no text at all for this PDF")
     else:
         vision = _gemini_vision(file_bytes, mime_type)
-        if not vision or len(vision) < 50:
-            raise RuntimeError(
-                f"Gemini vision returned too little text ({len(vision or '')} chars) "
-                "to be a real transcription of the image"
+        if not vision:
+            raise RuntimeError("Gemini vision returned no text at all for this image")
+        if len(vision) < 50:
+            logger.warning(
+                "Vision extraction is thin (%d chars) — will rely on the "
+                "revision fallback if full question extraction fails",
+                len(vision),
             )
         return vision, _score_text(vision)
 
@@ -230,6 +237,88 @@ __TEXT__
 ---
 """
 
+REVISION_PROMPT = """
+The uploaded past-question paper could not be reliably read in full — only a
+small fragment came through (this might just be a title, a heading, a course
+name, or a few scattered lines). Do NOT invent fake exam questions and present
+them as if they came from the original paper.
+
+Instead, using whatever context you do have (course name, institution, and
+the fragment below), generate general REVISION material: broad study
+questions covering topics a student would typically need to know for this
+course. Write 5 to 8 theory-type revision questions with helpful
+study-oriented model answers.
+
+Return ONLY valid JSON: an array of objects in this exact shape, nothing else:
+[
+  {
+    "question_number": 1,
+    "question_text": "...",
+    "question_type": "theory",
+    "option_a": null,
+    "option_b": null,
+    "option_c": null,
+    "option_d": null,
+    "correct_answer": null,
+    "model_answer": "...",
+    "explanation": "General revision question — the original paper could not be fully read.",
+    "topic_tag": "General Revision",
+    "difficulty": "medium",
+    "marks": null
+  }
+]
+
+Course: __COURSE__
+Institution: __INSTITUTION__
+Whatever fragment could be read from the paper (may be very short):
+---
+__TEXT__
+---
+"""
+
+def generate_revision_questions(text: str, course_name: str, institution: str) -> list[dict]:
+    prompt = (
+        REVISION_PROMPT
+        .replace("__COURSE__", course_name or "not specified")
+        .replace("__INSTITUTION__", institution or "not specified")
+        .replace("__TEXT__", (text or "").strip() or "(nothing readable — go purely by the course name)")
+    )
+    response = generate_with_retry(
+        GEMINI_TEXT_MODEL,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            temperature=0.3,
+            max_output_tokens=16000,
+            thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
+        ),
+    )
+    raw = re.sub(r"^```(?:json)?\s*", "", (response.text or "")).strip()
+    raw = re.sub(r"\s*```$", "", raw).strip()
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list)]
+        data  = lists[0] if lists else []
+    if not isinstance(data, list) or not data:
+        raise RuntimeError("Revision fallback also returned no usable content")
+
+    result = []
+    for i, item in enumerate(data):
+        try:
+            item.setdefault("topic_tag", "General Revision")
+            item.setdefault(
+                "explanation",
+                "General revision question — the original paper could not be fully read.",
+            )
+            result.append(_validate_question(item, i))
+        except Exception as e:
+            logger.warning("Skipping revision item %d: %s", i, e)
+    if not result:
+        raise RuntimeError("No valid revision questions parsed")
+    return result
+
 def _to_int_or_none(v):
     if v is None or v == "": return None
     try: return int(float(str(v).strip()))
@@ -258,6 +347,17 @@ def _validate_question(q: dict, i: int) -> dict:
     return q
 
 def process_questions(text: str, course_name: str, institution: str) -> list[dict]:
+    try:
+        return _extract_exact_questions(text, course_name, institution)
+    except Exception as e:
+        logger.warning("Exact question extraction failed (%s) — trying revision fallback", e)
+        has_basis = bool((text or "").strip()) or bool((course_name or "").strip())
+        if not has_basis:
+            # Nothing at all to work from — no text, no title, no course name.
+            raise
+        return generate_revision_questions(text, course_name, institution)
+
+def _extract_exact_questions(text: str, course_name: str, institution: str) -> list[dict]:
     prompt = (
         PROCESS_PROMPT
         .replace("__COURSE__", course_name or "not specified")
