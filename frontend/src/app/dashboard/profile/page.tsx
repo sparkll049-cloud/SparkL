@@ -11,6 +11,7 @@ import {
   ShieldCheck, Zap, Calendar, Camera,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import BookmarkedQuestions from "@/components/BookmarkedQuestions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -413,6 +414,8 @@ export default function ProfilePage() {
             </p>
           )}
         </div>
+
+        <BookmarkedQuestions />
 
         {/* ── Identity card ── */}
         <div
