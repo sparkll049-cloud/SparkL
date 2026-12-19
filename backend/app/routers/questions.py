@@ -403,6 +403,74 @@ async def search_questions(
     }
 
 
+# ── Global recent uploads feed ──────────────────────────────────────────────────
+
+@router.get("/recent")
+async def get_recent_uploads(
+    course_id: Optional[str] = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=50),
+    cursor: Optional[str] = Query(default=None),
+    user: dict = Depends(get_current_user),
+):
+    """
+    Platform-wide feed of recently uploaded past-question papers — across
+    EVERY course, department and institution, not just the ones the caller
+    is enrolled in. This only returns light metadata (title, year, course/
+    institution names); opening a specific paper still goes through the
+    normal course/paid-plan access checks on /questions/{id}.
+
+    Pass `course_id` to scope the feed to a single course. Pagination is
+    keyset-based: pass the `created_at` value of the last item you received
+    as `cursor` to fetch the next page.
+    """
+    if course_id:
+        _check_uuid(course_id, "course_id")
+
+    def run_query():
+        q = (
+            supabase.table("past_questions")
+            .select(
+                "id, title, year, created_at, "
+                "course:courses(id, name, "
+                "  department:departments(name, "
+                "    institution:institutions(name)"
+                "  )"
+                ")"
+            )
+            .eq("status", "approved")
+        )
+        if course_id:
+            q = q.eq("course_id", course_id)
+        if cursor:
+            q = q.lt("created_at", cursor)
+        return q.order("created_at", desc=True).limit(limit).execute()
+
+    res = _safe(run_query)
+    rows = res.data or []
+
+    shaped: list[dict] = []
+    for row in rows:
+        course = row.get("course") or {}
+        dept   = course.get("department") or {}
+        inst   = dept.get("institution") or {}
+        shaped.append({
+            "id":         row["id"],
+            "title":      row["title"],
+            "year":       row.get("year"),
+            "created_at": row.get("created_at"),
+            "course": {
+                "id":          course.get("id"),
+                "name":        course.get("name"),
+                "department":  dept.get("name"),
+                "institution": inst.get("name"),
+            },
+        })
+
+    next_cursor = shaped[-1]["created_at"] if len(shaped) == limit else None
+
+    return {"results": shaped, "next_cursor": next_cursor}
+
+
 # ── Past-questions routes ──────────────────────────────────────────────────────
 
 @router.get("/{question_id}")
