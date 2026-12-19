@@ -264,6 +264,7 @@ export default function UploadPage() {
   const [loadingDep, setLoadingDep] = useState(false);
   const [loadingCou, setLoadingCou] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadPct,  setUploadPct]  = useState(0);
   const [error,      setError]      = useState("");
 
   // Success state — stores title of what was just uploaded
@@ -283,6 +284,12 @@ export default function UploadPage() {
         "NEXT_PUBLIC_API_URL is not set — uploads will not work until this is configured."
       );
     }
+  }, [apiBase]);
+
+  useEffect(() => {
+    // Fire-and-forget: wakes a sleeping Render free-tier instance as soon as
+    // the page opens, so it's already warm by the time the user hits submit.
+    if (apiBase) fetch(`${apiBase}/`).catch(() => {});
   }, [apiBase]);
 
   useEffect(() => {
@@ -359,6 +366,93 @@ export default function UploadPage() {
     }
   }
 
+  // Resumable upload over our backend's own tus-protocol routes
+  // (/api/tus/uploads — same FastAPI service, no new infra). Splits the
+  // file into chunks so that if a connection drops mid-upload (common on
+  // weak mobile signal), we resume from the last confirmed byte instead of
+  // restarting from zero — and still reports live 0–100% progress.
+  const CHUNK_SIZE   = 1 * 1024 * 1024; // 1MB
+  const MAX_RESUMES  = 5;
+
+  async function uploadResumable(
+    file: File,
+    fields: {
+      title: string; year: string; course_id: string;
+      semester_id: string; level_id: string;
+    },
+    token: string,
+    onProgress: (pct: number) => void,
+  ): Promise<any> {
+    const authHeaders = { Authorization: `Bearer ${token}` };
+
+    const createRes = await fetch(`${apiBase}/api/tus/uploads`, {
+      method:  "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title:                fields.title,
+        year:                 fields.year || null,
+        course_id:            fields.course_id,
+        semester_id:          fields.semester_id || null,
+        level_id:             fields.level_id || null,
+        declaration_accepted: true,
+        upload_length:        file.size,
+      }),
+    });
+    if (createRes.status === 401) throw new Error("UNAUTHORIZED");
+    if (!createRes.ok) {
+      const body = await createRes.json().catch(() => null);
+      throw new Error(body?.detail ?? "Could not start upload.");
+    }
+    const { upload_id } = await createRes.json();
+
+    let offset = 0;
+    let resumes = 0;
+
+    while (offset < file.size) {
+      const chunk = file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size));
+
+      try {
+        const patchRes = await fetch(`${apiBase}/api/tus/uploads/${upload_id}`, {
+          method:  "PATCH",
+          headers: { ...authHeaders, "Upload-Offset": String(offset) },
+          body:    chunk,
+        });
+
+        if (patchRes.status === 401) throw new Error("UNAUTHORIZED");
+        if (patchRes.status === 409) {
+          // Server's offset disagrees with ours — resync to it and continue.
+          offset = Number(patchRes.headers.get("Upload-Offset") ?? offset);
+          continue;
+        }
+        if (!patchRes.ok) {
+          const body = await patchRes.json().catch(() => null);
+          throw new Error(body?.detail ?? "Upload failed.");
+        }
+
+        offset += chunk.size;
+        onProgress(Math.round((offset / file.size) * 100));
+
+        if (patchRes.headers.get("X-Upload-Result") === "complete") {
+          return await patchRes.json();
+        }
+      } catch (networkErr) {
+        if (networkErr instanceof Error && networkErr.message === "UNAUTHORIZED") throw networkErr;
+        // Connection dropped mid-chunk (weak signal, cold start, etc).
+        // Ask the server how much it actually has, then resume from there
+        // instead of restarting the whole file.
+        if (resumes >= MAX_RESUMES) throw new Error("Failed to fetch");
+        resumes += 1;
+        await new Promise(r => setTimeout(r, 4000));
+        const headRes = await fetch(`${apiBase}/api/tus/uploads/${upload_id}`, {
+          method: "HEAD", headers: authHeaders,
+        }).catch(() => null);
+        if (!headRes || !headRes.ok) throw new Error("Failed to fetch");
+        offset = Number(headRes.headers.get("Upload-Offset") ?? offset);
+        onProgress(Math.round((offset / file.size) * 100));
+      }
+    }
+  }
+
   async function handleRetry(id: string) {
     setRetryingId(id);
     try {
@@ -425,25 +519,13 @@ export default function UploadPage() {
     if (!session) { setSubmitting(false); router.push("/auth/login"); return; }
 
     try {
-      const fd = new FormData();
-      fd.append("title", title);
-      if (year)       fd.append("year",        year);
-      fd.append("course_id",            courseId);
-      if (semesterId) fd.append("semester_id", semesterId);
-      if (levelId)    fd.append("level_id",    levelId);
-      fd.append("declaration_accepted", "true");
-      fd.append("file",                 compressedFile);
-
-      const res = await fetch(`${apiBase}/api/upload`, {
-        method:  "POST",
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        body:    fd,
-      });
-      if (res.status === 401) { router.push("/auth/login"); return; }
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.detail ?? "Upload failed.");
-      }
+      setUploadPct(0);
+      await uploadResumable(
+        compressedFile,
+        { title, year, course_id: courseId, semester_id: semesterId, level_id: levelId },
+        session.access_token,
+        setUploadPct,
+      );
 
       const submittedTitle = title; // capture before reset
       resetForm();
@@ -451,6 +533,9 @@ export default function UploadPage() {
       setSuccessTitle(submittedTitle); // show success screen
 
     } catch (err) {
+      if (err instanceof Error && err.message === "UNAUTHORIZED") {
+        router.push("/auth/login"); return;
+      }
       if (err instanceof Error && err.message === "Failed to fetch") {
         // The browser couldn't even reach the server — network issue, CORS
         // misconfig, or (on Render's free tier) the backend is waking up
@@ -465,6 +550,7 @@ export default function UploadPage() {
       }
     } finally {
       setSubmitting(false);
+      setUploadPct(0);
     }
   }
 
@@ -647,10 +733,24 @@ export default function UploadPage() {
               </div>
             )}
 
+            {submitting && (
+              <div className="space-y-1.5">
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/60 dark:bg-slate-700/40">
+                  <div
+                    className="h-full rounded-full bg-blue-600 transition-[width] duration-150 ease-out"
+                    style={{ width: `${uploadPct}%` }}
+                  />
+                </div>
+                <p className="text-right text-xs font-medium" style={{ color: "var(--sp-text-3)" }}>
+                  {uploadPct < 100 ? `Uploading… ${uploadPct}%` : "Processing on server…"}
+                </p>
+              </div>
+            )}
+
             <button type="submit" disabled={!formValid || submitting}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-semibold text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40">
               {submitting
-                ? <><Loader2 className="h-4 w-4 animate-spin" /> Uploading…</>
+                ? <><Loader2 className="h-4 w-4 animate-spin" /> {uploadPct < 100 ? `Uploading ${uploadPct}%…` : "Finishing up…"}</>
                 : <><UploadIcon className="h-4 w-4" /> Submit for review</>
               }
             </button>
