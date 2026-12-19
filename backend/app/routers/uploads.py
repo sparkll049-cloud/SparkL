@@ -173,21 +173,16 @@ async def trigger_github_extraction(
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
-@router.post(
-    "",
-    status_code=status.HTTP_201_CREATED,
-    summary="Upload a single-course past question",
-)
-async def upload_past_question(
-    title: str = Form(...),
-    year: Optional[str] = Form(None),
-    course_id: str = Form(...),
-    semester_id: Optional[str] = Form(None),
-    level_id: Optional[str] = Form(None),
-    declaration_accepted: bool = Form(False),
-    file: UploadFile = File(...),
-    user_id: UUID = Depends(get_current_user_id),
-):
+def validate_upload_fields(
+    title: str,
+    year: Optional[str],
+    course_id: str,
+    semester_id: Optional[str],
+    level_id: Optional[str],
+    declaration_accepted: bool,
+) -> tuple[str, Optional[str]]:
+    """Shared validation for both the direct multipart upload and the
+    resumable tus upload. Returns (cleaned_title, cleaned_year) or raises."""
     if not declaration_accepted:
         raise HTTPException(
             status_code=400,
@@ -211,17 +206,25 @@ async def upload_past_question(
     if level_id:
         validate_uuid(level_id, "level_id")
 
+    return title, year
+
+
+async def finalize_upload(
+    *,
+    file_bytes: bytes,
+    title: str,
+    year: Optional[str],
+    course_id: str,
+    semester_id: Optional[str],
+    level_id: Optional[str],
+    user_id: UUID,
+) -> dict:
+    """Shared save path: dedup check, B2 upload, DB insert, extraction
+    trigger. Used by both the plain multipart upload and the tus completion
+    handler, so both produce identical records."""
     if not await run_in_threadpool(_course_exists, course_id):
         raise HTTPException(status_code=400, detail="Course not found.")
 
-    declared_size = getattr(file, "size", None)
-    if declared_size and declared_size > MAX_UPLOAD_BYTES:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File too large. Max size is {MAX_UPLOAD_BYTES // (1024 * 1024)}MB.",
-        )
-
-    file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
     if len(file_bytes) > MAX_UPLOAD_BYTES:
@@ -305,6 +308,45 @@ async def upload_past_question(
     ))
 
     return inserted
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a single-course past question",
+)
+async def upload_past_question(
+    title: str = Form(...),
+    year: Optional[str] = Form(None),
+    course_id: str = Form(...),
+    semester_id: Optional[str] = Form(None),
+    level_id: Optional[str] = Form(None),
+    declaration_accepted: bool = Form(False),
+    file: UploadFile = File(...),
+    user_id: UUID = Depends(get_current_user_id),
+):
+    title, year = validate_upload_fields(
+        title, year, course_id, semester_id, level_id, declaration_accepted
+    )
+
+    declared_size = getattr(file, "size", None)
+    if declared_size and declared_size > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large. Max size is {MAX_UPLOAD_BYTES // (1024 * 1024)}MB.",
+        )
+
+    file_bytes = await file.read()
+
+    return await finalize_upload(
+        file_bytes=file_bytes,
+        title=title,
+        year=year,
+        course_id=course_id,
+        semester_id=semester_id,
+        level_id=level_id,
+        user_id=user_id,
+    )
 
 
 @router.get(
