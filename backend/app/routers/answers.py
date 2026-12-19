@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from fastapi.concurrency import run_in_threadpool
 
 from app.supabase_client import supabase
+from app.auth import verify_supabase_user
 from app.storage import upload_bytes, get_signed_url
 
 router = APIRouter(prefix="/api/answers", tags=["Answers"])
@@ -39,16 +40,7 @@ ANSWER_FOLDER    = "answer-submissions"   # B2 folder prefix
 async def get_current_user_id(
     authorization: Optional[str] = Header(None),
 ) -> UUID:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated.")
-    token = authorization.removeprefix("Bearer ").strip()
-    try:
-        resp = supabase.auth.get_user(token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
-    user = getattr(resp, "user", None)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+    user = await verify_supabase_user(authorization)
     return UUID(user.id)
 
 
@@ -56,12 +48,14 @@ async def get_current_admin(
     authorization: Optional[str] = Header(None),
 ) -> UUID:
     user_id = await get_current_user_id(authorization)
-    result = (
-        supabase.table("profiles")
-        .select("is_admin, admin_role")
-        .eq("id", str(user_id))
-        .single()
-        .execute()
+    result = await run_in_threadpool(
+        lambda: (
+            supabase.table("profiles")
+            .select("is_admin, admin_role")
+            .eq("id", str(user_id))
+            .single()
+            .execute()
+        )
     )
     is_admin = bool(
         result.data and (result.data.get("is_admin") or result.data.get("admin_role"))

@@ -109,7 +109,7 @@ function CompleteProfileForm() {
   }
 
   async function handleSignOut() {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     router.replace("/auth/login");
   }
 

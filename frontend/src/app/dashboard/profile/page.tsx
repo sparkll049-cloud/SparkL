@@ -293,7 +293,7 @@ export default function ProfilePage() {
 
   async function handleSignOut() {
     setSigningOut(true);
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: "local" });
     router.push("/auth/login");
   }
 

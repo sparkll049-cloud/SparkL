@@ -13,6 +13,7 @@ import {
 import { createClient } from "@/utils/supabase/client";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import InactivitySessionManager from "@/components/session/InactivitySessionManager";
 
 type NavItem = {
   href:   string;
@@ -76,7 +77,9 @@ const ROLE_META: Record<string, { label: string; color: string }> = {
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider>
-      <AdminShell>{children}</AdminShell>
+      <InactivitySessionManager>
+        <AdminShell>{children}</AdminShell>
+      </InactivitySessionManager>
     </ThemeProvider>
   );
 }
@@ -144,7 +147,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   async function handleLogout() {
     setLoggingOut(true);
     try {
-      const { error } = await supabase.auth.signOut();
+      const { error } = await supabase.auth.signOut({ scope: "local" });
       if (!error) router.push("/auth/login");
     } finally {
       setLoggingOut(false);

@@ -31,6 +31,7 @@ from google import genai
 from google.genai import types
 
 from app.supabase_client import supabase
+from app.auth import verify_supabase_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/quiz", tags=["quiz"])
@@ -118,20 +119,12 @@ Output format (strict):
 async def get_current_user(
     authorization: Optional[str] = Header(None),
 ) -> dict:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Not authenticated.")
-    token = authorization.removeprefix("Bearer ").strip()
-    try:
-        user_response = supabase.auth.get_user(token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
-    user = getattr(user_response, "user", None)
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+    user = await verify_supabase_user(authorization)
     return {
-        "id":    UUID(user.id),
+        "id": UUID(user.id),
         "email": user.email or str(user.id),
     }
+
 
 # ── Gemini call ───────────────────────────────────────────────────────────────
 

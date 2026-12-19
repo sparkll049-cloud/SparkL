@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/courses", tags=["courses"])
 # ── Global course search ───────────────────────────────────────────────────────
 
 @router.get("/search")
-async def search_courses(
+def search_courses(
     q: str = Query(..., min_length=1),
     limit: int = Query(10, ge=1, le=30),
     user_id: str = Depends(get_current_user),
@@ -151,7 +151,7 @@ async def search_courses(
 # ── List courses (enrolled) ────────────────────────────────────────────────────
 
 @router.get("")
-async def list_courses(user_id: str = Depends(get_current_user)):
+def list_courses(user_id: str = Depends(get_current_user)):
     """
     Returns ALL courses the user enrolled in via user_courses,
     regardless of department. Falls back to department courses if
@@ -374,7 +374,7 @@ async def list_courses(user_id: str = Depends(get_current_user)):
 # ── Course detail ──────────────────────────────────────────────────────────────
 
 @router.get("/{course_id}")
-async def get_course_detail(
+def get_course_detail(
     course_id: str,
     user_id: str = Depends(get_current_user),
 ):
@@ -423,7 +423,7 @@ async def get_course_detail(
     def get_questions():
         return (
             supabase.table("past_questions")
-            .select("id, title, year, extracted_text, semester_id, created_at")
+            .select("id, title, year, semester_id, created_at")
             .eq("course_id", course_id)
             .eq("status", "approved")
             .order("created_at", desc=True)
@@ -466,7 +466,7 @@ async def get_course_detail(
 # ── Course questions ───────────────────────────────────────────────────────────
 
 @router.get("/{course_id}/questions")
-async def get_course_questions(
+def get_course_questions(
     course_id: str,
     mode: str = "read",
     user_id: str = Depends(get_current_user),
@@ -487,27 +487,41 @@ async def get_course_questions(
                 detail="Upgrade your plan to access this course",
             )
 
-    questions_res = (
+    # Count separately, then fetch only the rows this plan/mode can display.
+    # The old query selected every extracted_text value and sliced in Python,
+    # transferring potentially large document text that this screen never uses.
+    count_res = (
         supabase.table("past_questions")
-        .select("id, title, year, extracted_text, semester_id, created_at")
+        .select("id", count="exact", head=True)
         .eq("course_id", course_id)
         .eq("status", "approved")
-        .order("created_at", desc=True)
         .execute()
     )
-    all_questions = questions_res.data or []
-    total         = len(all_questions)
+    total = count_res.count or 0
 
     if not limits["is_paid"]:
         if mode == "practice":
-            questions = all_questions[: limits["practice_mode_max"]]
+            limit_n = min(total, limits["practice_mode_max"])
         else:
-            limit_n   = max(1, int(total * (limits["read_mode_percent"] / 100)))
-            questions = all_questions[:limit_n]
+            limit_n = min(total, max(1, int(total * (limits["read_mode_percent"] / 100)))) if total else 0
         is_limited = True
     else:
-        questions  = all_questions
+        limit_n = total
         is_limited = False
+
+    if limit_n:
+        questions_res = (
+            supabase.table("past_questions")
+            .select("id, title, year, semester_id, created_at")
+            .eq("course_id", course_id)
+            .eq("status", "approved")
+            .order("created_at", desc=True)
+            .limit(limit_n)
+            .execute()
+        )
+        questions = questions_res.data or []
+    else:
+        questions = []
 
     return {
         "questions":  questions,

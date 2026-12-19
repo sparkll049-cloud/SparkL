@@ -77,7 +77,7 @@ def _update_streak(user_id: str) -> dict:
 # ── routes ────────────────────────────────────────────────────────────────────
 
 @router.post("/streak/update")
-async def update_streak(user_id: str = Depends(get_current_user)):
+def update_streak(user_id: str = Depends(get_current_user)):
     """
     Call this on every dashboard load (fire-and-forget from the frontend).
     Updates streak_current, streak_longest, streak_last_active on profiles
@@ -88,7 +88,7 @@ async def update_streak(user_id: str = Depends(get_current_user)):
 
 
 @router.get("/summary")
-async def get_dashboard_summary(user_id: str = Depends(get_current_user)):
+def get_dashboard_summary(user_id: str = Depends(get_current_user)):
     return cached(
         f"dashboard_summary:{user_id}",
         SUMMARY_TTL_SECONDS,
