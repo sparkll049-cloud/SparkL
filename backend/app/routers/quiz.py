@@ -53,18 +53,37 @@ _gemini_client: genai.Client | None = (
 
 DIFFICULTY_INSTRUCTIONS: dict[str, str] = {
     "easy": (
-        "Generate EASY questions — straightforward recall of definitions, basic facts, "
-        "and fundamental concepts. A student who read the material once should get most right."
+        "Generate EASY questions — but EASY for a university student, not a secondary-school one. "
+        "Test whether the course's core terms, theorems, laws, or models are correctly understood — "
+        "e.g. 'Which of these correctly characterises X?' or 'A student defines X as ... — what is "
+        "wrong with this definition?' Never reduce to primary/secondary-school trivia (spelling, "
+        "single-word fill-in-the-blank, 'what colour is...', generic general-knowledge facts)."
     ),
     "medium": (
-        "Generate MEDIUM difficulty questions — exam-level challenge. Mix direct recall with "
-        "application and understanding. Typical of what appears in Nigerian university exams."
+        "Generate MEDIUM difficulty questions — the exact level of a Nigerian university CBT/exam "
+        "question for this specific course. Require the student to apply a concept to a short "
+        "scenario, interpret data, work through a short calculation, or choose between two "
+        "superficially-similar options. Assume the reader already passed secondary school — do not "
+        "explain basic vocabulary the course itself would assume is known."
     ),
     "hard": (
-        "Generate HARD questions — analytical, tricky distractors, multi-step reasoning. "
-        "Push the student to think critically. Some questions should combine two concepts."
+        "Generate HARD questions — graduate-admission-exam-level rigor. Multi-step reasoning, "
+        "deliberately close distractors that require real understanding (not just more obscure "
+        "wording) to eliminate, and at least some questions that combine two concepts from the "
+        "course or require the student to evaluate a claim/scenario rather than just recall a fact."
     ),
 }
+
+# Signals in generated text that usually mean a question drifted toward a
+# secondary/primary-school register instead of university level. Used only
+# as an extra nudge in the prompt, not as a filter on the model's output.
+REGISTER_GUARDRAIL = (
+    "This is for university/tertiary-level students preparing for a degree-course exam — not "
+    "secondary or primary school. Write in the register of a university lecturer setting a CBT exam: "
+    "use the course's actual technical vocabulary, assume prior-level knowledge, and never pad a "
+    "question with a basic explanation of what a term means. If a question would feel at home in a "
+    "WAEC/NECO or primary-school test, rewrite it to university standard before including it."
+)
 
 # ── Format rotations — keeps questions feeling different across sessions ───────
 
@@ -77,13 +96,32 @@ FORMAT_ROTATIONS = [
 
 # ── System prompt ─────────────────────────────────────────────────────────────
 
-def _build_system_prompt(difficulty: str, count: int, rotation: int = 0) -> str:
+def _build_system_prompt(
+    difficulty: str,
+    count: int,
+    rotation: int = 0,
+    context: Optional[dict] = None,
+) -> str:
     diff_instruction   = DIFFICULTY_INSTRUCTIONS.get(
         difficulty, DIFFICULTY_INSTRUCTIONS["medium"]
     )
     format_instruction = FORMAT_ROTATIONS[rotation % len(FORMAT_ROTATIONS)]
 
+    context = context or {}
+    context_line = ", ".join(
+        f"{label}: {value}"
+        for label, value in [
+            ("Course",      context.get("course")),
+            ("Institution", context.get("institution")),
+            ("Semester",    context.get("semester")),
+            ("Year",        context.get("year")),
+        ]
+        if value
+    ) or "a Nigerian university course"
+
     return f"""You are an expert Nigerian university exam question generator for SparkL, a student exam-prep platform.
+
+The source material is a past exam paper for: {context_line}.
 
 Given source exam questions, generate {count} completely FRESH multiple-choice questions
 covering the same topics and concepts — but written in entirely new words every time.
@@ -95,11 +133,13 @@ STRICT RULES:
    your job is to make them think, not recognise.
 2. {diff_instruction}
 3. {format_instruction}
-4. Every question must have exactly 4 options (A, B, C, D) with only ONE correct answer.
-5. Distractors must be plausible and require thought — not obviously wrong.
-6. Write a clear, helpful 2–3 sentence explanation for each correct answer.
-7. Do NOT number the question_text itself — use question_number instead.
-8. Return ONLY valid JSON — no markdown fences, no preamble, no commentary.
+4. {REGISTER_GUARDRAIL}
+5. Every question must have exactly 4 options (A, B, C, D) with only ONE correct answer.
+6. Distractors must be plausible and require thought — not obviously wrong.
+7. Write a clear, helpful 2–3 sentence explanation for each correct answer, pitched at a
+   university student — it may use the course's own technical terms without re-defining them.
+8. Do NOT number the question_text itself — use question_number instead.
+9. Return ONLY valid JSON — no markdown fences, no preamble, no commentary.
 
 Output format (strict):
 {{
@@ -211,6 +251,34 @@ def _reshuffle_options(questions: list[dict]) -> list[dict]:
 
 # ── Source questions fetch ────────────────────────────────────────────────────
 
+async def _fetch_paper_context(question_id: str) -> dict:
+    """Course/institution/semester/year for the source paper — gives the
+    generator enough to write discipline-specific, university-register
+    questions instead of generic trivia."""
+    try:
+        res = (
+            supabase.table("past_questions")
+            .select(
+                "year, "
+                "course:courses(name, institution:institutions(name)), "
+                "semester:semesters(name)"
+            )
+            .eq("id", question_id)
+            .maybe_single()
+            .execute()
+        )
+        row = res.data or {}
+        course = row.get("course") or {}
+        return {
+            "course":      course.get("name"),
+            "institution": (course.get("institution") or {}).get("name"),
+            "semester":    (row.get("semester") or {}).get("name"),
+            "year":        row.get("year"),
+        }
+    except Exception:
+        return {}
+
+
 async def _fetch_processed_questions(question_id: str) -> list[dict]:
     result = (
         supabase.table("questions")
@@ -253,6 +321,7 @@ async def _generate_fresh(
     difficulty: str,
     count: int,
     rotation: int,
+    context: Optional[dict] = None,
 ) -> dict[str, Any]:
     """
     Generate brand-new questions without touching the cache at all.
@@ -261,7 +330,7 @@ async def _generate_fresh(
     Options are reshuffled after generation so correct answer is randomised.
     """
     questions_payload = _build_questions_payload(processed_qs)
-    system_prompt     = _build_system_prompt(difficulty, count, rotation)
+    system_prompt     = _build_system_prompt(difficulty, count, rotation, context)
     user_prompt       = (
         f"Generate {count} completely fresh MCQ questions "
         f"(difficulty: {difficulty}, session seed: {rotation}) "
@@ -287,6 +356,7 @@ async def _generate_and_cache(
     variant_index: int,
     difficulty: str,
     count: int,
+    context: Optional[dict] = None,
 ) -> dict[str, Any] | None:
     """
     Generate a variant, reshuffle its options, and save it to the cache pool.
@@ -294,7 +364,7 @@ async def _generate_and_cache(
     """
     rotation          = variant_index % len(FORMAT_ROTATIONS)
     questions_payload = _build_questions_payload(processed_qs)
-    system_prompt     = _build_system_prompt(difficulty, count, rotation)
+    system_prompt     = _build_system_prompt(difficulty, count, rotation, context)
     user_prompt       = (
         f"Generate {count} fresh quiz questions "
         f"(variant #{variant_index + 1}, difficulty: {difficulty}, "
@@ -359,9 +429,11 @@ async def _background_fill(question_id: str, difficulty: str, count: int) -> Non
         if not processed_qs:
             return
 
+        context = await _fetch_paper_context(question_id)
+
         for i in range(needed):
             await _generate_and_cache(
-                question_id, processed_qs, current + i, difficulty, count
+                question_id, processed_qs, current + i, difficulty, count, context
             )
             await asyncio.sleep(0.6)
     except Exception as exc:
@@ -397,9 +469,10 @@ async def get_quiz(
     # ── fresh=True: generate live, never touch cache ──────────────────────────
     if fresh:
         rotation = random.randint(0, len(FORMAT_ROTATIONS) - 1)
+        context  = await _fetch_paper_context(question_id)
         try:
             quiz_data = await _generate_fresh(
-                processed_qs, difficulty, count, rotation
+                processed_qs, difficulty, count, rotation, context
             )
         except Exception as exc:
             logger.error("Fresh generation failed for %s: %s", question_id, exc)
@@ -441,8 +514,9 @@ async def get_quiz(
     else:
         # Cache empty — generate and store one variant synchronously
         variant_index = 0
+        context       = await _fetch_paper_context(question_id)
         quiz_data     = await _generate_and_cache(
-            question_id, processed_qs, variant_index, difficulty, count
+            question_id, processed_qs, variant_index, difficulty, count, context
         )
         if not quiz_data:
             raise HTTPException(
