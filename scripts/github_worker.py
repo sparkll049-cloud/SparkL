@@ -139,7 +139,23 @@ def _gemini_vision(file_bytes: bytes, mime_type: str) -> str:
                 "Return only the transcription. If a region cannot be read, write [unreadable section]."
             ),
         ],
-        config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=12000),
+        config=types.GenerateContentConfig(
+            temperature=0.0,
+            max_output_tokens=30000,
+            # Gemini 3.x models "think" by default, and thinking tokens are taken
+            # out of the SAME max_output_tokens budget as the actual answer. For a
+            # plain transcription task we don't want any of the budget spent on
+            # hidden reasoning, so turn thinking down to the minimum.
+            thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
+        ),
+    )
+    finish_reason = getattr(response.candidates[0], "finish_reason", None) if response.candidates else None
+    usage = getattr(response, "usage_metadata", None)
+    logger.info(
+        "Vision call finished: finish_reason=%s thoughts_tokens=%s output_tokens=%s",
+        finish_reason,
+        getattr(usage, "thoughts_token_count", None),
+        getattr(usage, "candidates_token_count", None),
     )
     return _strip_thinking((response.text or "").strip())
 
@@ -152,15 +168,21 @@ def extract_text(file_bytes: bytes, mime_type: str) -> tuple[str, float]:
             return native, score
         logger.info("Native quality low (%.2f), falling back to Gemini vision", score)
         vision = _gemini_vision(file_bytes, mime_type)
-        if vision:
+        if vision and len(vision) >= 200:
             return vision, _score_text(vision)
         if native:
             return native, score
-        raise RuntimeError("Could not extract text from PDF")
+        raise RuntimeError(
+            f"Gemini vision returned too little text ({len(vision)} chars) to be a real "
+            "transcription of the paper"
+        )
     else:
         vision = _gemini_vision(file_bytes, mime_type)
-        if not vision:
-            raise RuntimeError("Could not extract text from image")
+        if not vision or len(vision) < 50:
+            raise RuntimeError(
+                f"Gemini vision returned too little text ({len(vision or '')} chars) "
+                "to be a real transcription of the image"
+            )
         return vision, _score_text(vision)
 
 # ── Question processing ───────────────────────────────────────────────────────
@@ -248,7 +270,11 @@ def process_questions(text: str, course_name: str, institution: str) -> list[dic
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             temperature=0.1,
-            max_output_tokens=16000,
+            max_output_tokens=24000,
+            # Same reasoning as the vision call: don't let thinking tokens eat
+            # the output budget. The task here (reformat text into JSON) does
+            # not need deep reasoning.
+            thinking_config=types.ThinkingConfig(thinking_level="MINIMAL"),
         ),
     )
     raw = re.sub(r"^```(?:json)?\s*", "", (response.text or "")).strip()
