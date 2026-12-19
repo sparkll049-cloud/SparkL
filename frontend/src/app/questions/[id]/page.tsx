@@ -304,9 +304,9 @@ function QuizConfigScreen({
   const [timed, setTimed]           = useState(true);
 
   const difficultyOptions: { value: Difficulty; label: string; emoji: string; desc: string; color: string }[] = [
-    { value: "easy",   label: "Easy",   emoji: "🌱", desc: "Foundational concepts",   color: "#10b981" },
-    { value: "medium", label: "Medium", emoji: "🔥", desc: "Exam-level challenge",    color: "#f59e0b" },
-    { value: "hard",   label: "Hard",   emoji: "⚡", desc: "Push your limits",        color: "#ef4444" },
+    { value: "easy",   label: "Easy",   emoji: "🌱", desc: "Core course concepts",     color: "#10b981" },
+    { value: "medium", label: "Medium", emoji: "🔥", desc: "CBT exam-level",          color: "#f59e0b" },
+    { value: "hard",   label: "Hard",   emoji: "⚡", desc: "Grad-admission rigor",     color: "#ef4444" },
   ];
 
   const lengthOptions: { value: QuizLength; label: string; mins: string }[] = [
@@ -340,11 +340,11 @@ function QuizConfigScreen({
                      border: "1px solid rgba(99,102,241,0.2)" }}>
             <div className="text-4xl">🧠</div>
             <p className="text-base font-bold" style={{ color: "var(--sp-text)" }}>
-              AI-powered CBT quiz
+              AI-generated CBT practice
             </p>
             <p className="text-xs leading-5" style={{ color: "var(--sp-text-3)" }}>
-              Questions are rephrased fresh every session — not copied from the paper.
-              Prepare smarter for your exams.
+              A brand-new set of university-level questions every time you start —
+              never the same set twice, never copied from the paper.
             </p>
           </div>
 
@@ -454,11 +454,11 @@ function QuizConfigScreen({
 // ── Loading stages ────────────────────────────────────────────────────────────
 
 const LOAD_STAGES = [
-  { emoji: "📚", text: "Getting the room ready…" },
-  { emoji: "✏️",  text: "Sharpening your pencils…" },
-  { emoji: "🧠", text: "Brewing fresh questions…" },
-  { emoji: "📋", text: "Get your pen and paper ready…" },
-  { emoji: "🎯", text: "Almost there — focus up!" },
+  { emoji: "📚", text: "Reviewing the course material…" },
+  { emoji: "🧠", text: "Drafting original exam-style questions…" },
+  { emoji: "🎯", text: "Calibrating difficulty and distractors…" },
+  { emoji: "📋", text: "Finalising your CBT session…" },
+  { emoji: "✅", text: "Almost ready — stay sharp." },
 ];
 
 function QuizLoadingScreen({ stage }: { stage: number }) {
