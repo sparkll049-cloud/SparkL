@@ -272,7 +272,18 @@ export default function UploadPage() {
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const currentYear = new Date().getFullYear();
-  const apiBase     = process.env.NEXT_PUBLIC_API_URL;
+  const apiBase     = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+
+  useEffect(() => {
+    if (!apiBase) {
+      // Fail loudly instead of letting every fetch() silently throw
+      // "Failed to fetch" against "undefined/api/upload...".
+      // eslint-disable-next-line no-console
+      console.error(
+        "NEXT_PUBLIC_API_URL is not set — uploads will not work until this is configured."
+      );
+    }
+  }, [apiBase]);
 
   useEffect(() => {
     async function init() {
@@ -286,7 +297,7 @@ export default function UploadPage() {
       setInstitutions(inst ?? []);
       setLevels(lev ?? []);
       setSemesters(sem ?? []);
-      await loadMyUploads(session.access_token);
+      await loadMyUploads(session.access_token, true);
       setFetching(false);
     }
     init();
@@ -320,14 +331,32 @@ export default function UploadPage() {
     return () => clearInterval(t);
   }, [myUploads]);
 
-  async function loadMyUploads(tok: string) {
+  async function loadMyUploads(tok: string, isInitialLoad = false) {
+    if (!apiBase) {
+      if (isInitialLoad) setError("Upload service isn't configured (missing API URL). Please contact support.");
+      return;
+    }
     try {
       const res = await fetch(`${apiBase}/api/upload/mine`, {
         headers: { Authorization: `Bearer ${tok}` },
       });
       if (res.status === 401) { router.push("/auth/login"); return; }
-      if (res.ok) setMyUploads(await res.json());
-    } catch { /* non-critical */ }
+      if (res.ok) {
+        setMyUploads(await res.json());
+        if (isInitialLoad) setError("");
+      } else if (isInitialLoad) {
+        setError("Couldn't load your uploads. Please refresh the page.");
+      }
+    } catch (err) {
+      // Background polling failures stay quiet; the first load tells the user.
+      if (isInitialLoad) {
+        setError(
+          err instanceof Error && err.message === "Failed to fetch"
+            ? "Couldn't reach the server. Check your connection and try again."
+            : "Couldn't load your uploads. Please refresh the page."
+        );
+      }
+    }
   }
 
   async function handleRetry(id: string) {
@@ -340,7 +369,10 @@ export default function UploadPage() {
         headers: { Authorization: `Bearer ${session.access_token}` },
       });
       if (res.ok) await loadMyUploads(session.access_token);
-    } catch { /* non-critical */ }
+      else setError("Couldn't retry this upload. Please try again.");
+    } catch {
+      setError("Couldn't reach the server. Check your connection and try again.");
+    }
     finally { setRetryingId(null); }
   }
 
@@ -383,6 +415,10 @@ export default function UploadPage() {
       setError(`Year must be between ${MIN_YEAR} and ${currentYear + 1}.`); return;
     }
     if (!courseId) { setError("Please select a course."); return; }
+    if (!apiBase) {
+      setError("Upload service isn't configured (missing API URL). Please contact support.");
+      return;
+    }
 
     setSubmitting(true);
     const { data: { session } } = await supabase.auth.getSession();
@@ -415,7 +451,18 @@ export default function UploadPage() {
       setSuccessTitle(submittedTitle); // show success screen
 
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.");
+      if (err instanceof Error && err.message === "Failed to fetch") {
+        // The browser couldn't even reach the server — network issue, CORS
+        // misconfig, or (on Render's free tier) the backend is waking up
+        // from a cold start. Give the user something actionable instead of
+        // the raw browser error.
+        setError(
+          "Couldn't reach the server. If this is your first upload in a while, " +
+          "the server may be starting up — please wait a few seconds and try again."
+        );
+      } else {
+        setError(err instanceof Error ? err.message : "Something went wrong.");
+      }
     } finally {
       setSubmitting(false);
     }
