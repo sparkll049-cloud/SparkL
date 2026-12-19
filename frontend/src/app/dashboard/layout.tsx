@@ -58,15 +58,33 @@ const TIER_COLORS: Record<string, string> = {
 
 const LEVEL_NAMES = ["Newcomer","Explorer","Scholar","Achiever","Expert","Master","Legend"];
 
-const NAV_LINKS = [
-  { href: "/dashboard",                    icon: Home,          label: "Home"              },
-  { href: "/dashboard/courses",            icon: BookOpen,      label: "Browse courses"    },
-  { href: "/community",                    icon: Users2,        label: "Community"         },
-  { href: "/study",                        icon: Sparkles,      label: "SparkL Cram"       },
-  { href: "/dashboard/upload",             icon: Upload,        label: "Upload paper"      },
-  { href: "/dashboard/submit-answers",     icon: Send,          label: "Submit answers"    },
-  { href: "/dashboard/subscribe",          icon: Crown,         label: "Plans & billing"   },
-  { href: "/dashboard/profile",            icon: GraduationCap, label: "My profile"        },
+// Grouped like a product with several modules (not just past-questions),
+// each item carrying its own accent so the sidebar reads as a set of
+// distinct tools rather than one flat list.
+const NAV_GROUPS = [
+  {
+    label: "Learn",
+    items: [
+      { href: "/dashboard",         icon: Home,     label: "Home",           accent: "#6366F1" },
+      { href: "/dashboard/courses", icon: BookOpen, label: "Browse courses", accent: "#0EA5E9" },
+      { href: "/study",             icon: Sparkles, label: "SparkL Cram",    accent: "#8B5CF6", badge: "AI" },
+      { href: "/community",         icon: Users2,   label: "Community",      accent: "#10B981" },
+    ],
+  },
+  {
+    label: "Contribute",
+    items: [
+      { href: "/dashboard/upload",         icon: Upload, label: "Upload paper",    accent: "#F59E0B" },
+      { href: "/dashboard/submit-answers", icon: Send,   label: "Submit answers",  accent: "#EF4444", badge: "New" },
+    ],
+  },
+  {
+    label: "Account",
+    items: [
+      { href: "/dashboard/subscribe", icon: Crown,         label: "Plans & billing", accent: "#6366F1" },
+      { href: "/dashboard/profile",   icon: GraduationCap, label: "My profile",      accent: "#0EA5E9" },
+    ],
+  },
 ];
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
@@ -408,6 +426,22 @@ function SidebarContent({
         )}
       </div>
 
+      {/* Institution context — surfaced here so switching between schools
+          (or future modules scoped to one) is one tap, not buried in profile */}
+      {user?.department && (
+        <div className="px-5 pt-3">
+          <div className="flex items-center gap-2 rounded-xl border px-3 py-2"
+            style={{ borderColor: "var(--sp-border)", background: "var(--sp-bg)" }}>
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-500/10">
+              <GraduationCap className="h-3 w-3 text-indigo-500"/>
+            </span>
+            <span className="truncate text-[11px] font-bold" style={{ color: "var(--sp-text-2)" }}>
+              {user.department}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Profile block */}
       <div className="px-5 py-4 border-b" style={{ borderColor: "var(--sp-border)" }}>
         <div className="flex items-center gap-3 mb-3">
@@ -501,34 +535,41 @@ function SidebarContent({
         </div>
       </div>
 
-      {/* Nav */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
-        <p className="px-3 pb-1 text-[9px] font-black uppercase tracking-widest" style={{ color: "var(--sp-text-3)" }}>Navigate</p>
-        {NAV_LINKS.map(({ href, icon: Icon, label }) => {
-          const active = isActive(href);
-          return (
-            <Link key={href} href={href} onClick={handleNav}
-              className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all"
-              style={{
-                background: active ? "rgba(99,102,241,0.10)" : "transparent",
-                color: active ? "#6366F1" : "var(--sp-text-2)",
-                borderLeft: active ? "3px solid #6366F1" : "3px solid transparent",
-              }}>
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg"
-                style={{ background: active ? "rgba(99,102,241,0.15)" : "var(--sp-ring-track)" }}>
-                <Icon className="h-3.5 w-3.5"/>
-              </span>
-              {label}
-              {href === "/study" && (
-                <span className="ml-1 rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[8px] font-black text-violet-500">AI</span>
-              )}
-              {href === "/dashboard/submit-answers" && (
-                <span className="ml-1 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[8px] font-black text-emerald-500">New</span>
-              )}
-              {active && <ChevronRight className="ml-auto h-3 w-3"/>}
-            </Link>
-          );
-        })}
+      {/* Nav — grouped into modules, each item with its own accent chip */}
+      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            <p className="px-3 pb-1 text-[9px] font-black uppercase tracking-widest" style={{ color: "var(--sp-text-3)" }}>
+              {group.label}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map(({ href, icon: Icon, label, accent, badge }) => {
+                const active = isActive(href);
+                return (
+                  <Link key={href} href={href} onClick={handleNav}
+                    className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-all"
+                    style={{
+                      background: active ? `${accent}14` : "transparent",
+                      color: active ? accent : "var(--sp-text-2)",
+                    }}>
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg transition-colors"
+                      style={{ background: active ? `${accent}22` : "var(--sp-ring-track)", color: active ? accent : "var(--sp-text-3)" }}>
+                      <Icon className="h-3.5 w-3.5"/>
+                    </span>
+                    {label}
+                    {badge && (
+                      <span className="ml-1 rounded-full px-1.5 py-0.5 text-[8px] font-black"
+                        style={{ background: `${accent}22`, color: accent }}>
+                        {badge}
+                      </span>
+                    )}
+                    {active && <ChevronRight className="ml-auto h-3 w-3" style={{ color: accent }}/>}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
 
         {user?.isAdmin && (
           <>
