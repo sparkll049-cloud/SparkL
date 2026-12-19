@@ -1,9 +1,12 @@
+import logging
 import os
 from contextlib import asynccontextmanager
 from app.routers.payments import router as payments_router
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger("sparkl")
 
 from app.routers import (
     dashboard,
@@ -33,7 +36,31 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="SparkL API", lifespan=lifespan)
 
 default_origins = "http://localhost:3000"
-allowed_origins = os.getenv("ALLOWED_ORIGINS", default_origins).split(",")
+raw_origins = os.getenv("ALLOWED_ORIGINS", default_origins)
+
+# Trim whitespace and trailing slashes so a stray space or copy-pasted "/"
+# in the env var doesn't silently break every cross-origin request
+# (the browser reports this as a generic "Failed to fetch").
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in raw_origins.split(",")
+    if origin.strip()
+]
+
+if not allowed_origins:
+    allowed_origins = [default_origins]
+
+if allowed_origins == [default_origins] and os.getenv("ENV", "").lower() in (
+    "prod",
+    "production",
+):
+    logger.warning(
+        "ALLOWED_ORIGINS is not set in production — only %s is allowed. "
+        "Cross-origin requests from your real frontend domain will fail.",
+        default_origins,
+    )
+
+logger.info("CORS allowed_origins=%s", allowed_origins)
 
 app.add_middleware(
     CORSMiddleware,
