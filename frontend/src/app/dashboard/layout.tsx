@@ -196,6 +196,9 @@ function Topbar({
 }) {
   const supabase = createClient();
 
+  const [topbarAvatarBroken, setTopbarAvatarBroken] = useState(false);
+  useEffect(() => { setTopbarAvatarBroken(false); }, [avatarUrl]);
+
   const [query, setQuery]              = useState("");
   const [focused, setFocused]          = useState(false);
   const [questionResults, setQResults] = useState<QuestionResult[]>([]);
@@ -330,8 +333,13 @@ function Topbar({
             <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-indigo-500"/>
           </button>
           <Link href="/dashboard/profile" className="hidden sm:block">
-            {avatarUrl ? (
-              <img src={avatarUrl} alt="Profile" className="h-9 w-9 rounded-xl object-cover ring-2 ring-indigo-500/30 transition hover:ring-indigo-500/60"/>
+            {avatarUrl && !topbarAvatarBroken ? (
+              <img
+                src={avatarUrl}
+                alt="Profile"
+                className="h-9 w-9 rounded-xl object-cover ring-2 ring-indigo-500/30 transition hover:ring-indigo-500/60"
+                onError={() => setTopbarAvatarBroken(true)}
+              />
             ) : (
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-black text-white shadow-md shadow-indigo-500/30">
                 {firstName.slice(0, 2).toUpperCase()}
@@ -362,6 +370,8 @@ function SidebarContent({
   onClose?: () => void;
 }) {
   const pathname  = usePathname();
+  const [sidebarAvatarBroken, setSidebarAvatarBroken] = useState(false);
+  useEffect(() => { setSidebarAvatarBroken(false); }, [user?.avatarUrl]);
   const firstName = (user?.fullName ?? "You").split(" ")[0];
   const xp        = user?.xp ?? 0;
   const streak    = user?.streak ?? 0;
@@ -401,8 +411,13 @@ function SidebarContent({
       {/* Profile block */}
       <div className="px-5 py-4 border-b" style={{ borderColor: "var(--sp-border)" }}>
         <div className="flex items-center gap-3 mb-3">
-          {user?.avatarUrl ? (
-            <img src={user.avatarUrl} alt="Avatar" className="h-11 w-11 rounded-2xl object-cover ring-2 ring-indigo-500/20"/>
+          {user?.avatarUrl && !sidebarAvatarBroken ? (
+            <img
+              src={user.avatarUrl}
+              alt="Avatar"
+              className="h-11 w-11 rounded-2xl object-cover ring-2 ring-indigo-500/20"
+              onError={() => setSidebarAvatarBroken(true)}
+            />
           ) : (
             <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-black text-white">
               {firstName.slice(0, 2).toUpperCase()}
