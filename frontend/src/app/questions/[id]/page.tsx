@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import InlinePaperViewer from "@/components/InlinePaperViewer";
+import BookmarkButton from "@/components/BookmarkButton";
 import { createClient } from "@/utils/supabase/client";
 
 import "katex/dist/katex.min.css";
@@ -1285,6 +1286,7 @@ export default function QuestionDetailPage() {
                   {data.year ? ` · ${data.year}` : ""}
                 </p>
               </div>
+              <BookmarkButton questionId={questionId} />
             </div>
 
             {isLowQuality && (
